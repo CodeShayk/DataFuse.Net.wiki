@@ -1,4 +1,4 @@
-## Tranformer
+## What is a Tranformer
 The purpose of the transformer class is to transform the data fetched by the linked query class and mapp to the configured object graph of the entity.
 
 To define a transformer class, you need to implement `BaseTransformer<TQueryResult, TEntity>`
