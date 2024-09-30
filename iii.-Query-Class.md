@@ -1,4 +1,4 @@
-## Query Class
+## What is a Query
 The purpose of a query class is to execute with supported QueryEngine to fetch data from data storage.
 
 - QueryEngine is an implementation of `IQueryEngine` to execute queries against a supported data storage to return a collection of query results (ie. of type IQueryResult).
