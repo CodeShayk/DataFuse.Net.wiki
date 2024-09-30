@@ -1,9 +1,9 @@
-### Step 1. Entity Setup
+## Entity Setup
 Setting up an entity includes the following. 
 * Define the `entity` to be fetched using `DataProvider` - which is basically a class with entire object graph (with nested typed properties).
 * Define the `entity schema` which is schema path mapping of the entire entity object graph. Each mapping consists of a `query` and `transformer` pair mapped to a sections of object graph (using XPaths or JsonPath for schema paths)
 
-#### 1.1 Entity
+### 1. Entity
 To mark the class as Entity, implement the class from `IEntity` interface.
 Bear in mind this is the root entity to be fetched.
 
@@ -34,7 +34,7 @@ then below is the Customer XSD and XPaths for different nesting levels.
 > - Level 2 with XPaths: Customer/Communication and Customer/Orders
 > - Level 3 with XPath: Customer/Orders/Order/Items/Item
 
-#### 1.2 Entity Schema Definition
+### 2. Entity Schema Definition
 Define entity schema definition for the entity in context.
 
 * `Entity schema definition` is basically a configuration with hierarchy of `query/transformer` pairs mapped to the schema paths pointing to different levels of the entity's object graph.
@@ -63,7 +63,7 @@ Example Entity Schema Definition (using XPaths)
 >       }
 >   }
 >```
-##### i. Query/Transformer Mapping
+#### i. Query/Transformer Mapping
 Every `Query` type in the `EntitySchema` definition should have a complementing `Transformer` type.
 You could map multiple `schema paths` to a given query/transformer pair. Currently, `XPath` and `JSONPath` schema languages are supported.
 
@@ -72,7 +72,7 @@ You could map multiple `schema paths` to a given query/transformer pair. Current
 >   .Map<CustomerQuery, CustomerTransform>(For.Paths("customer", "customer/code", "customer/name"))
 >```
 
-##### ii. Nested Query/Transformer Mappings
+#### ii. Nested Query/Transformer Mappings
 * You could nest query/transformer pairs in a `parent/child` hierarchy. In which case the output of the parent query will serve as the input to the child query to resolve its query paramter.
 * The query/transformer mappings can be `nested` to `5` levels down.
 * When certain `schema paths` are included in the DataProvider `request` to fetch the Entity, the relevant query and transformer pairs get executed in the order of their nesting to hydrate the entity. 
