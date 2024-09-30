@@ -18,14 +18,14 @@ ii. With `Logger`, `EntitySchema`, `QueryEngine`, and `SchemaPathmMatcher` for c
     public DataProvider(ILogger<DataProvider<TEntity>> logger, IEntitySchema<TEntity> entitySchema, ISchemaPathMatcher schemaPathMatcher, params IQueryEngine[] queryEngines)
            
 ```
-#### Schemio.SQL
+#### i. Schemio.SQL
 Construct DataProvider using `Schemio.SQL.QueryEngine` query engine.
 
 ```
 var provider = new DataProvider(new CustomerSchema(), new Schemio.SQL.QueryEngine(new SQLConfiguration()));
 ```
 
-#### Schemio.EntityFramework
+#### ii. Schemio.EntityFramework
 Construct DataProvider using `Schemio.EntityFramework.QueryEngine` query engine.
 
 ```
