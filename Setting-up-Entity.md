@@ -33,3 +33,34 @@ then below is the Customer XSD and XPaths for different nesting levels.
 > - Level 1 with XPath: Customer
 > - Level 2 with XPaths: Customer/Communication and Customer/Orders
 > - Level 3 with XPath: Customer/Orders/Order/Items/Item
+
+#### 1.2 Entity Schema Definition
+Define entity schema definition for the entity in context.
+
+* `Entity schema definition` is basically a configuration with hierarchy of `query/transformer` pairs mapped to the schema paths pointing to different levels of the entity's object graph.
+* `Query` is an implementation to fetch data for a certain section of object graph from an underlying data storage. 
+* `Transformer` is an implementation to map the data fetched by the linked query to the relevant sections of the entity's object graph.
+
+To define Entity schema, implement `BaseEntitySchema<T>` interface where T is entity in context.
+
+>
+Example Entity Schema Definition (using XPaths)
+> The `Customer` entity with `three` levels of `nesting` is configured below in `CustomerSchema` definition to show `query/transformer` pairs nested accordingly mapping to object graph using the XPath definitions.
+>
+> ```
+> internal class CustomerSchema : BaseEntitySchema<Customer>
+>    {
+>       public override IEnumerable<Mapping<Customer, IQueryResult>> GetSchema()
+>       {
+>           return CreateSchema.For<Customer>()
+>               .Map<CustomerQuery, CustomerTransform>(For.Paths("customer"),
+>                customer => customer.Dependents
+>                   .Map<CustomerCommunicationQuery, CustomerCommunicationTransform>(For.Paths("customer/communication"))
+>                   .Map<CustomerOrdersQuery, CustomerOrdersTransform>(For.Paths("customer/orders"),
+>                       customerOrders => customerOrders.Dependents
+>                           .Map<CustomerOrderItemsQuery, CustomerOrderItemsTransform>(For.Paths("customer/orders/order/items")))
+>               ).Create();
+>       }
+>   }
+>```
+
