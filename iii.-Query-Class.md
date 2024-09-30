@@ -68,7 +68,7 @@ In `child` mode, the query parameter is resolved using the `query result` of the
 - `Schemio.SQL` - provides the implementation of IQueryEngine to execute SQL queries. Uses `Dapper` for SQL data acess.
 - `Schemio.EntityFramework` - provides implementation of IQueryEngine to execute `Entity Framework` queries.
 
-### Schemio.SQL
+### i. Schemio.SQL
 The SQL query needs to implement `BaseSQLRootQuery<TQueryParameter, TQueryResult>` or `BaseSQLChildQuery<TQueryParameter, TQueryResult>` based on parent or child implementation.
 And, requires implementing  `public abstract CommandDefinition GetCommandDefinition()` method to return `command definition` for query to be executed with `Dapper` supported QueryEngine.
 
@@ -126,7 +126,7 @@ See below example `CustomerOrderItemsQuery` implemented as child SQL query.
 >    }
 >```
 
-### Schemio.EntityFramework
+### ii. Schemio.EntityFramework
 The SQL query needs to implement `BaseSQLRootQuery<TQueryParameter, TQueryResult>` or `BaseSQLChildQuery<TQueryParameter, TQueryResult>` based on parent or child implementation.
 And, requires implementing  `public abstract IEnumerable<IQueryResult> Run(DbContext dbContext)` method to implement query using `DbContext` using entity framework.
 
