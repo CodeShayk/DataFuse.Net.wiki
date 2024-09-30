@@ -63,4 +63,95 @@ Example Entity Schema Definition (using XPaths)
 >       }
 >   }
 >```
+##### i. Query/Transformer Mapping
+Every `Query` type in the `EntitySchema` definition should have a complementing `Transformer` type.
+You could map multiple `schema paths` to a given query/transformer pair. Currently, `XPath` and `JSONPath` schema languages are supported.
 
+>Below is the snippet from `CustomerSchema` definition.
+>```
+>   .Map<CustomerQuery, CustomerTransform>(For.Paths("customer", "customer/code", "customer/name"))
+>```
+
+##### ii. Nested Query/Transformer Mappings
+* You could nest query/transformer pairs in a `parent/child` hierarchy. In which case the output of the parent query will serve as the input to the child query to resolve its query paramter.
+* The query/transformer mappings can be `nested` to `5` levels down.
+* When certain `schema paths` are included in the DataProvider `request` to fetch the Entity, the relevant query and transformer pairs get executed in the order of their nesting to hydrate the entity. 
+
+>Example nesting of Communication query under Customer query. 
+>```
+>     .Map<CustomerQuery, CustomerTransform>(For.Paths("customer"), -- Parent
+>           customer => customer.Dependents
+>               .Map<CustomerCommunicationQuery, CustomerCommunicationTransform>(For.Paths("customer/communication")) -- Child
+>```
+
+Please see the execution sequence below for queries and transformers nested in CustomerSchema implemented above.
+
+<img width="1202" alt="image" src="https://github.com/CodeShayk/Schemio/blob/master/Images/EntitySchemaDefinition.png">
+
+
+`Please Note:` If you need to support custom schema language for mapping the object graph, then see extending schemio section below.
+
+
+#### 1.2.1 Query Class
+The purpose of a query class is to execute with supported QueryEngine to fetch data from data storage.
+
+QueryEngine is an implementation of `IQueryEngine` to execute queries against a supported data storage to return a collection of query results (ie. of type IQueryResult).
+
+As explained above, You can configure a query in `Parent` or `Child` (nested) mode in nested hierarchies.
+
+i. Parent Query
+
+To define a `parent` or `root` query which is usually configured at level 1 to query the root entity, derive from `aseRootQuery<TQueryParameter, TQueryResult>`
+* `TQueryParameter` is basically the class that holds the `inputs` required by the root query for execution. It is an implementation of `IQueryParameter` type.
+* `TQueryResult` is the result that will be returned from executing the root query.  It is an implementation of `IQueryResult` type.
+
+The query parameter needs to be resolved before executing the query with QueryEngine.
+
+In `parent` mode, the query parameter is resolved using the `IDataContext` parameter passed to data provider class.
+
+
+> See example `CustomerQuery` implemented to be configured and run in parent mode below. 
+> ```
+>internal class CustomerQuery : BaseRootQuery<CustomerParameter, CustomerResult>
+>    {
+>        public override void ResolveRootQueryParameter(IDataContext context)
+>        {
+>            // Executes as Parent or Level 1 query.
+>            // The query parameter is resolved using IDataContext parameter of data provider class.
+>
+>            var customer = (CustomerContext)context;
+>            QueryParameter = new CustomerParameter
+>            {
+>                CustomerId = customer.CustomerId
+>            };
+>        }
+>    }
+>```
+
+ii. Child Query
+
+To define a `child` or `dependant` query which is usually configured as child at level below the root query to query, derive from `BaseChildQuery<TQueryParameter, TQueryResult>`
+* `TQueryParameter` is basically the class that holds the `inputs` required by the child query for execution. It is an implementation of `IQueryParameter` type.
+* `TQueryResult` is the result that will be returned by executing the child query.  It is an implementation of `IQueryResult` type.
+
+Similar to Root query, the query parameter of child query needs to be resolved before executing with QueryEngine.
+
+In `child` mode, the query parameter is resolved using the `query result` of the `parent` query. You can have a maximum of `5` levels of query nestings.
+
+> See example `CustomerCommunicationQuery` implemented to be configured and run as child or nested query to customer query below. Please see `CustomerSchema` definition above for parent/child configuration setup.
+>```
+>    internal class CustomerCommunicationQuery : BaseChildQuery<CustomerParameter, CommunicationResult>
+>    {
+>        public override void ResolveChildQueryParameter(IDataContext context, IQueryResult parentQueryResult)
+>        {
+>            // Execute as child to customer query.
+>            // The result from parent customer query is used to resolve the query parameter of the nested communication query.
+>
+>            var customer = (CustomerResult)parentQueryResult;
+>            QueryParameter = new CustomerParameter
+>            {
+>                CustomerId = customer.Id
+>            };
+>        }
+>    }
+>```
