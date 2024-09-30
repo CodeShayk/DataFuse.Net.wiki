@@ -4,8 +4,4 @@
 [![Master-CodeQL](https://github.com/CodeShayk/Schemio/actions/workflows/Master-CodeQL.yml/badge.svg)](https://github.com/CodeShayk/Schemio/actions/workflows/Master-CodeQL.yml) 
 [![.Net 8.0](https://img.shields.io/badge/.Net-8.0-blue)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
 --
-### i. Schemio.SQL 
-`Schemio.SQL` - Provides schemio with query engine using `Dapper` to execute SQL queries.
 
-### ii. Schemio.EntityFramework 
-`Schemio.EntityFramework` - Provides schemio with `Entity Framework` query engine to execute queries using DbContext.
