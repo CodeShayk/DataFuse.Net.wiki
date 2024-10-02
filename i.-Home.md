@@ -26,8 +26,9 @@ To use schemio you need to
 > Step 2 - Construct the `DataProvider` with required dependencies. 
 
 ## Nuget Packages
-### i. Schemio.SQL 
+### i. Schemio.Core
+`Schemio.Core` - Provides `core` functionality to configure nested queries and transformers. With ability to map schema paths (XPath/JSONPath) to entity's object graph. `No QueryEngine` provided and requires implementing IQueryEngine to execute IQuery instances.
+### ii. Schemio.SQL 
 `Schemio.SQL` - Provides schemio with query engine using `Dapper` to execute SQL queries.
-
-### ii. Schemio.EntityFramework 
+### iii. Schemio.EntityFramework 
 `Schemio.EntityFramework` - Provides schemio with `Entity Framework` query engine to execute queries using DbContext.
