@@ -111,21 +111,48 @@ public class CustomerConfiguration : EntityConfiguration<Customer>
 ## Core Concepts
 
 ### Entities
-Entities represent the final aggregated data structure implementing `IEntity`:
+Entities represent the final aggregated data structure implementing `IEntity`. They define the complete object graph that will be hydrated with data from multiple sources:
 
 ```csharp
 public class Customer : IEntity
 {
+    // Level 1: Root properties
     public int CustomerId { get; set; }
     public string CustomerCode { get; set; }
     public string CustomerName { get; set; }
+    
+    // Level 2: Nested objects
     public Communication Communication { get; set; }
+    public Address Address { get; set; }
     public Order[] Orders { get; set; }
+}
+
+public class Order
+{
+    public int OrderId { get; set; }
+    public string OrderNumber { get; set; }
+    public DateTime OrderDate { get; set; }
+    
+    // Level 3: Deep nesting
+    public OrderItem[] Items { get; set; }
+    public Payment Payment { get; set; }
+}
+
+public class OrderItem
+{
+    public int ItemId { get; set; }
+    public string ProductName { get; set; }
+    public int Quantity { get; set; }
+    public decimal Price { get; set; }
 }
 ```
 
-### Queries
-Queries fetch data from specific data sources. Each query extends `BaseQuery<TResult>`:
+### Queries and Parent-Child Relationships
+
+Queries form a hierarchical structure where child queries depend on data from their parent queries. This creates a powerful data flow where each query can use the results of its parent to customize its own execution.
+
+#### Parent Query (Root Level)
+Parent queries execute first and don't depend on other query results:
 
 ```csharp
 public class CustomerQuery : SQLQuery<CustomerResult>
@@ -133,29 +160,257 @@ public class CustomerQuery : SQLQuery<CustomerResult>
     protected override Func<IDbConnection, Task<CustomerResult>> GetQuery(
         IDataContext context, IQueryResult parentQueryResult)
     {
-        var customer = (CustomerRequest)context.Request;
-        return connection => connection.QueryFirstOrDefaultAsync<CustomerResult>(...);
+        // parentQueryResult is null for root queries
+        var request = (CustomerRequest)context.Request;
+        
+        return connection => connection.QueryFirstOrDefaultAsync<CustomerResult>(
+            "SELECT CustomerId as Id, CustomerName as Name, CustomerCode as Code FROM Customers WHERE CustomerId = @Id",
+            new { Id = request.CustomerId });
     }
 }
 ```
 
-### Transformers
-Transformers map query results to entity properties:
+#### Child Query (Dependent Level)
+Child queries receive their parent's result and use it to determine what data to fetch:
 
 ```csharp
-public class CustomerTransform : BaseTransformer<CustomerResult, Customer>
+public class OrdersQuery : SQLQuery<CollectionResult<OrderResult>>
+{
+    protected override Func<IDbConnection, Task<CollectionResult<OrderResult>>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        // parentQueryResult contains the CustomerResult from the parent query
+        var customer = (CustomerResult)parentQueryResult;
+        
+        return async connection =>
+        {
+            var orders = await connection.QueryAsync<OrderResult>(
+                "SELECT OrderId, OrderNumber, OrderDate FROM Orders WHERE CustomerId = @CustomerId",
+                new { CustomerId = customer.Id });
+                
+            return new CollectionResult<OrderResult>(orders);
+        };
+    }
+}
+```
+
+#### Grandchild Query (Deep Nesting)
+Queries can be nested multiple levels deep, with each level depending on its immediate parent:
+
+```csharp
+public class OrderItemsQuery : SQLQuery<CollectionResult<OrderItemResult>>
+{
+    protected override Func<IDbConnection, Task<CollectionResult<OrderItemResult>>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        // parentQueryResult contains OrderResult from the parent OrdersQuery
+        var order = (OrderResult)parentQueryResult;
+        
+        return async connection =>
+        {
+            var items = await connection.QueryAsync<OrderItemResult>(
+                "SELECT ItemId, ProductName, Quantity, Price FROM OrderItems WHERE OrderId = @OrderId",
+                new { OrderId = order.OrderId });
+                
+            return new CollectionResult<OrderItemResult>(items);
+        };
+    }
+}
+```
+
+### Query Execution Flow
+
+The parent-child relationship creates a specific execution order:
+
+```
+1. Parent Query (CustomerQuery) executes first
+   ↓ (CustomerResult passed to children)
+   
+2. Child Queries execute in parallel:
+   - OrdersQuery (uses CustomerId from CustomerResult)
+   - CommunicationQuery (uses CustomerId from CustomerResult)
+   - AddressQuery (uses CustomerId from CustomerResult)
+   ↓ (OrderResult passed to grandchildren)
+   
+3. Grandchild Queries execute:
+   - OrderItemsQuery (uses OrderId from OrderResult)
+   - PaymentQuery (uses OrderId from OrderResult)
+```
+
+### Complex Parent-Child Examples
+
+#### Multiple Data Sources
+Child queries can use different data sources than their parents:
+
+```csharp
+// Parent: SQL Database
+public class CustomerQuery : SQLQuery<CustomerResult> { /* ... */ }
+
+// Child: REST API (uses customer ID from parent)
+public class CustomerPreferencesQuery : WebQuery<PreferencesResult>
+{
+    protected override Func<Uri> GetQuery(IDataContext context, IQueryResult parentQueryResult)
+    {
+        var customer = (CustomerResult)parentQueryResult;
+        return () => new Uri($"preferences/customer/{customer.Id}", UriKind.Relative);
+    }
+}
+
+// Child: Different Database
+public class CustomerAnalyticsQuery : SQLQuery<AnalyticsResult>
+{
+    protected override Func<IDbConnection, Task<AnalyticsResult>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        var customer = (CustomerResult)parentQueryResult;
+        
+        return connection => connection.QueryFirstOrDefaultAsync<AnalyticsResult>(
+            "SELECT * FROM CustomerAnalytics WHERE CustomerId = @Id",
+            new { Id = customer.Id });
+    }
+}
+```
+
+#### Conditional Child Execution
+Child queries can implement conditional logic based on parent data:
+
+```csharp
+public class PremiumServicesQuery : WebQuery<PremiumServicesResult>
+{
+    protected override Func<Uri> GetQuery(IDataContext context, IQueryResult parentQueryResult)
+    {
+        var customer = (CustomerResult)parentQueryResult;
+        
+        // Only execute for premium customers
+        if (customer.CustomerType != "Premium")
+            return null; // Returning null skips this query
+            
+        return () => new Uri($"premium-services/{customer.Id}", UriKind.Relative);
+    }
+}
+```
+
+#### Collection-Based Parent-Child Relationships
+When parent queries return collections, child queries execute for each item:
+
+```csharp
+// Parent returns multiple orders
+public class AllOrdersQuery : SQLQuery<CollectionResult<OrderResult>>
+{
+    protected override Func<IDbConnection, Task<CollectionResult<OrderResult>>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        var customer = (CustomerResult)parentQueryResult;
+        return async connection =>
+        {
+            var orders = await connection.QueryAsync<OrderResult>(
+                "SELECT * FROM Orders WHERE CustomerId = @CustomerId",
+                new { CustomerId = customer.Id });
+            return new CollectionResult<OrderResult>(orders);
+        };
+    }
+}
+
+// Child query processes each order individually
+public class OrderShippingQuery : SQLQuery<CollectionResult<ShippingResult>>
+{
+    protected override Func<IDbConnection, Task<CollectionResult<ShippingResult>>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        var orders = (CollectionResult<OrderResult>)parentQueryResult;
+        
+        return async connection =>
+        {
+            var orderIds = orders.Select(o => o.OrderId).ToList();
+            var shipping = await connection.QueryAsync<ShippingResult>(
+                "SELECT * FROM Shipping WHERE OrderId IN @OrderIds",
+                new { OrderIds = orderIds });
+                
+            return new CollectionResult<ShippingResult>(shipping);
+        };
+    }
+}
+```
+
+### Transformers and Parent-Child Context
+
+Transformers work with the query results to build the final entity. They must understand the hierarchical structure:
+
+#### Root Level Transformer
+```csharp
+public class CustomerTransformer : BaseTransformer<CustomerResult, Customer>
 {
     public override void Transform(CustomerResult queryResult, Customer entity)
     {
+        // Initialize root properties
         entity.CustomerId = queryResult.Id;
         entity.CustomerName = queryResult.Name;
         entity.CustomerCode = queryResult.Code;
+        
+        // Initialize collections for child data
+        entity.Orders = new Order[0];
+        entity.Communication = new Communication();
     }
 }
 ```
 
-### Entity Configuration
-Configuration defines the schema mappings between paths and query/transformer pairs:
+#### Child Level Transformer
+```csharp
+public class OrdersTransformer : BaseTransformer<CollectionResult<OrderResult>, Customer>
+{
+    public override void Transform(CollectionResult<OrderResult> queryResult, Customer entity)
+    {
+        if (queryResult == null || !queryResult.Any())
+        {
+            entity.Orders = new Order[0];
+            return;
+        }
+
+        // Transform each order and prepare for grandchild data
+        entity.Orders = queryResult.Select(orderResult => new Order
+        {
+            OrderId = orderResult.OrderId,
+            OrderNumber = orderResult.OrderNumber,
+            OrderDate = orderResult.OrderDate,
+            Items = new OrderItem[0] // Will be populated by grandchild transformer
+        }).ToArray();
+    }
+}
+```
+
+#### Grandchild Level Transformer
+```csharp
+public class OrderItemsTransformer : BaseTransformer<CollectionResult<OrderItemResult>, Customer>
+{
+    public override void Transform(CollectionResult<OrderItemResult> queryResult, Customer entity)
+    {
+        if (queryResult == null || !queryResult.Any())
+            return;
+
+        // Group items by order and assign to corresponding orders
+        var itemsByOrder = queryResult.GroupBy(item => item.OrderId);
+        
+        foreach (var orderGroup in itemsByOrder)
+        {
+            var order = entity.Orders.FirstOrDefault(o => o.OrderId == orderGroup.Key);
+            if (order != null)
+            {
+                order.Items = orderGroup.Select(item => new OrderItem
+                {
+                    ItemId = item.ItemId,
+                    ProductName = item.ProductName,
+                    Quantity = item.Quantity,
+                    Price = item.Price
+                }).ToArray();
+            }
+        }
+    }
+}
+```
+
+### Entity Configuration with Nesting
+
+The configuration defines the complete parent-child hierarchy:
 
 ```csharp
 public class CustomerConfiguration : EntityConfiguration<Customer>
@@ -163,19 +418,93 @@ public class CustomerConfiguration : EntityConfiguration<Customer>
     public override IEnumerable<Mapping<Customer, IQueryResult>> GetSchema()
     {
         return CreateSchema.For<Customer>()
-            .Map<CustomerQuery, CustomerTransform>(For.Paths("customer"))
+            // Level 1: Root customer data
+            .Map<CustomerQuery, CustomerTransformer>(For.Paths("customer"),
+                
+                // Level 2: Child queries that depend on customer data
+                customer => customer.Dependents
+                    .Map<CommunicationQuery, CommunicationTransformer>(For.Paths("customer/communication"))
+                    .Map<AddressQuery, AddressTransformer>(For.Paths("customer/address"))
+                    .Map<OrdersQuery, OrdersTransformer>(For.Paths("customer/orders"),
+                        
+                        // Level 3: Grandchild queries that depend on order data
+                        orders => orders.Dependents
+                            .Map<OrderItemsQuery, OrderItemsTransformer>(For.Paths("customer/orders/order/items"))
+                            .Map<PaymentQuery, PaymentTransformer>(For.Paths("customer/orders/order/payment"))))
             .End();
     }
 }
 ```
 
-### Schema Paths
-Schema paths define the object graph structure using XPath or JSONPath:
+### Advanced Parent-Child Patterns
 
-- `customer` - Root level
-- `customer/communication` - Nested communication data
-- `customer/orders` - Collection of orders
-- `customer/orders/order/items` - Deep nesting
+#### Cross-Cutting Dependencies
+Sometimes child queries need data from multiple parents:
+
+```csharp
+public class OrderRecommendationsQuery : WebQuery<RecommendationResult>
+{
+    protected override Func<Uri> GetQuery(IDataContext context, IQueryResult parentQueryResult)
+    {
+        var order = (OrderResult)parentQueryResult;
+        
+        // Access the original customer context
+        var customerRequest = (CustomerRequest)context.Request;
+        
+        return () => new Uri($"recommendations?customerId={customerRequest.CustomerId}&orderId={order.OrderId}", 
+            UriKind.Relative);
+    }
+}
+```
+
+#### Dynamic Child Query Selection
+Child queries can be selected dynamically based on parent data:
+
+```csharp
+public class DynamicOrderProcessingQuery : SQLQuery<ProcessingResult>
+{
+    protected override Func<IDbConnection, Task<ProcessingResult>> GetQuery(
+        IDataContext context, IQueryResult parentQueryResult)
+    {
+        var order = (OrderResult)parentQueryResult;
+        
+        // Choose different processing logic based on order type
+        return order.OrderType switch
+        {
+            "Express" => GetExpressProcessingQuery(order),
+            "Standard" => GetStandardProcessingQuery(order),
+            "Bulk" => GetBulkProcessingQuery(order),
+            _ => GetDefaultProcessingQuery(order)
+        };
+    }
+    
+    private Func<IDbConnection, Task<ProcessingResult>> GetExpressProcessingQuery(OrderResult order)
+    {
+        return connection => connection.QueryFirstOrDefaultAsync<ProcessingResult>(
+            "SELECT * FROM ExpressProcessing WHERE OrderId = @OrderId",
+            new { OrderId = order.OrderId });
+    }
+    
+    // Additional query methods...
+}
+```
+
+### Schema Paths and Nesting Levels
+
+Schema paths directly correspond to the object graph nesting:
+
+- **Level 1**: `customer` → Customer root properties
+- **Level 2**: `customer/communication` → Customer.Communication properties
+- **Level 2**: `customer/orders` → Customer.Orders collection
+- **Level 3**: `customer/orders/order/items` → Order.Items for each order
+- **Level 3**: `customer/orders/order/payment` → Order.Payment for each order
+- **Level 4**: `customer/orders/order/items/item/details` → Additional item details
+
+This hierarchical structure ensures that:
+1. **Dependencies are respected** - Parent data is available before child queries execute
+2. **Performance is optimized** - Queries at the same level can execute in parallel  
+3. **Data integrity is maintained** - Each query receives exactly the parent data it needs
+4. **Complexity is manageable** - Clear separation of concerns at each level
 
 ---
 
@@ -2154,4 +2483,779 @@ public static class ConfigurationValidator
 
 ### Potential Framework Enhancements
 
-TBC
+#### 1. GraphQL Integration
+```csharp
+public class GraphQLQueryEngine : IQueryEngine
+{
+    private readonly IGraphQLClient graphQLClient;
+
+    public GraphQLQueryEngine(IGraphQLClient graphQLClient)
+    {
+        this.graphQLClient = graphQLClient;
+    }
+
+    public bool CanExecute(IQuery query) => query is IGraphQLQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var graphQLQuery = (IGraphQLQuery)query;
+        var request = graphQLQuery.BuildRequest();
+        var response = await graphQLClient.SendQueryAsync<dynamic>(request);
+        return graphQLQuery.ProcessResponse(response);
+    }
+}
+
+public interface IGraphQLQuery : IQuery
+{
+    GraphQLRequest BuildRequest();
+    IQueryResult ProcessResponse(GraphQLResponse<dynamic> response);
+}
+
+public abstract class GraphQLQuery<TResult> : BaseQuery<TResult>, IGraphQLQuery
+    where TResult : IQueryResult
+{
+    public abstract GraphQLRequest BuildRequest();
+    public abstract TResult ProcessResponse(GraphQLResponse<dynamic> response);
+    
+    IQueryResult IGraphQLQuery.ProcessResponse(GraphQLResponse<dynamic> response)
+        => ProcessResponse(response);
+}
+```
+
+#### 2. Message Queue Integration
+```csharp
+public class MessageQueueQueryEngine : IQueryEngine
+{
+    private readonly IMessageBus messageBus;
+    
+    public MessageQueueQueryEngine(IMessageBus messageBus)
+    {
+        this.messageBus = messageBus;
+    }
+
+    public bool CanExecute(IQuery query) => query is IMessageQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var messageQuery = (IMessageQuery)query;
+        var message = messageQuery.BuildMessage();
+        
+        // Send message and wait for response
+        var response = await messageBus.SendAsync<MessageQueryResponse>(message);
+        return messageQuery.ProcessResponse(response);
+    }
+}
+
+public abstract class ServiceBusQuery<TResult> : BaseQuery<TResult>, IMessageQuery
+    where TResult : IQueryResult
+{
+    protected abstract string QueueName { get; }
+    protected abstract object BuildMessage();
+    protected abstract TResult ProcessResponse(MessageQueryResponse response);
+    
+    object IMessageQuery.BuildMessage() => BuildMessage();
+    IQueryResult IMessageQuery.ProcessResponse(MessageQueryResponse response) 
+        => ProcessResponse(response);
+}
+```
+
+#### 3. NoSQL Database Support
+```csharp
+// MongoDB Integration
+public class MongoQueryEngine : IQueryEngine
+{
+    private readonly IMongoDatabase database;
+
+    public MongoQueryEngine(IMongoDatabase database)
+    {
+        this.database = database;
+    }
+
+    public bool CanExecute(IQuery query) => query is IMongoQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var mongoQuery = (IMongoQuery)query;
+        return await mongoQuery.Execute(database);
+    }
+}
+
+public abstract class MongoQuery<TResult> : BaseQuery<TResult>, IMongoQuery
+    where TResult : IQueryResult
+{
+    public abstract Task<TResult> Execute(IMongoDatabase database);
+    
+    async Task<IQueryResult> IMongoQuery.Execute(IMongoDatabase database)
+        => await Execute(database);
+}
+
+// Example MongoDB Query
+public class UserMongoQuery : MongoQuery<UserResult>
+{
+    public override async Task<UserResult> Execute(IMongoDatabase database)
+    {
+        var collection = database.GetCollection<UserDocument>("users");
+        var filter = Builders<UserDocument>.Filter.Eq(u => u.Id, GetUserId());
+        var user = await collection.Find(filter).FirstOrDefaultAsync();
+        
+        return user != null ? new UserResult
+        {
+            Id = user.Id,
+            Name = user.Name,
+            Email = user.Email
+        } : null;
+    }
+
+    private string GetUserId() => "user-id-from-context";
+}
+```
+
+#### 4. Real-time Data Streaming
+```csharp
+public class StreamingQueryEngine : IQueryEngine
+{
+    public bool CanExecute(IQuery query) => query is IStreamingQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var streamingQuery = (IStreamingQuery)query;
+        var stream = streamingQuery.GetDataStream();
+        
+        var results = new List<object>();
+        await foreach (var item in stream)
+        {
+            results.Add(item);
+        }
+        
+        return streamingQuery.ProcessStreamResults(results);
+    }
+}
+
+public interface IStreamingQuery : IQuery
+{
+    IAsyncEnumerable<object> GetDataStream();
+    IQueryResult ProcessStreamResults(List<object> results);
+}
+
+public abstract class SignalRQuery<TResult> : BaseQuery<TResult>, IStreamingQuery
+    where TResult : IQueryResult
+{
+    private readonly HubConnection hubConnection;
+
+    protected SignalRQuery(HubConnection hubConnection)
+    {
+        this.hubConnection = hubConnection;
+    }
+
+    public abstract IAsyncEnumerable<object> GetDataStream();
+    public abstract TResult ProcessStreamResults(List<object> results);
+    
+    IQueryResult IStreamingQuery.ProcessStreamResults(List<object> results) 
+        => ProcessStreamResults(results);
+}
+```
+
+#### 5. Event Sourcing Support
+```csharp
+public class EventSourcingQueryEngine : IQueryEngine
+{
+    private readonly IEventStore eventStore;
+
+    public EventSourcingQueryEngine(IEventStore eventStore)
+    {
+        this.eventStore = eventStore;
+    }
+
+    public bool CanExecute(IQuery query) => query is IEventSourcedQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var eventQuery = (IEventSourcedQuery)query;
+        var events = await eventStore.ReadEventsAsync(
+            eventQuery.StreamName, 
+            eventQuery.FromVersion, 
+            eventQuery.ToVersion);
+            
+        return eventQuery.ProjectEvents(events);
+    }
+}
+
+public abstract class EventSourcedQuery<TResult> : BaseQuery<TResult>, IEventSourcedQuery
+    where TResult : IQueryResult
+{
+    public abstract string StreamName { get; }
+    public virtual long FromVersion => 0;
+    public virtual long? ToVersion => null;
+    
+    public abstract TResult ProjectEvents(IEnumerable<IEvent> events);
+    
+    IQueryResult IEventSourcedQuery.ProjectEvents(IEnumerable<IEvent> events) 
+        => ProjectEvents(events);
+}
+
+// Example Event Sourced Query
+public class CustomerEventQuery : EventSourcedQuery<CustomerEventResult>
+{
+    private readonly string customerId;
+
+    public CustomerEventQuery(string customerId)
+    {
+        this.customerId = customerId;
+    }
+
+    public override string StreamName => $"customer-{customerId}";
+
+    public override CustomerEventResult ProjectEvents(IEnumerable<IEvent> events)
+    {
+        var result = new CustomerEventResult { Id = customerId };
+        
+        foreach (var @event in events)
+        {
+            switch (@event)
+            {
+                case CustomerCreatedEvent created:
+                    result.Name = created.Name;
+                    result.Email = created.Email;
+                    break;
+                    
+                case CustomerNameChangedEvent nameChanged:
+                    result.Name = nameChanged.NewName;
+                    break;
+                    
+                case CustomerEmailChangedEvent emailChanged:
+                    result.Email = emailChanged.NewEmail;
+                    break;
+            }
+        }
+        
+        return result;
+    }
+}
+```
+
+#### 6. Machine Learning Integration
+```csharp
+public class MLQueryEngine : IQueryEngine
+{
+    private readonly MLContext mlContext;
+    private readonly Dictionary<string, ITransformer> models;
+
+    public MLQueryEngine(MLContext mlContext, Dictionary<string, ITransformer> models)
+    {
+        this.mlContext = mlContext;
+        this.models = models;
+    }
+
+    public bool CanExecute(IQuery query) => query is IMLQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var mlQuery = (IMLQuery)query;
+        var model = models[mlQuery.ModelName];
+        var input = mlQuery.PrepareInput();
+        
+        var predictionEngine = mlContext.Model.CreatePredictionEngine<dynamic, dynamic>(model);
+        var prediction = predictionEngine.Predict(input);
+        
+        return mlQuery.ProcessPrediction(prediction);
+    }
+}
+
+public abstract class MLQuery<TInput, TOutput, TResult> : BaseQuery<TResult>, IMLQuery
+    where TResult : IQueryResult
+    where TInput : class
+    where TOutput : class
+{
+    public abstract string ModelName { get; }
+    
+    protected abstract TInput PrepareInput();
+    protected abstract TResult ProcessPrediction(TOutput prediction);
+    
+    object IMLQuery.PrepareInput() => PrepareInput();
+    IQueryResult IMLQuery.ProcessPrediction(object prediction) 
+        => ProcessPrediction((TOutput)prediction);
+}
+
+// Example ML Query for Product Recommendations
+public class ProductRecommendationQuery : MLQuery<ProductInput, ProductPrediction, RecommendationResult>
+{
+    public override string ModelName => "ProductRecommendationModel";
+
+    protected override ProductInput PrepareInput()
+    {
+        var request = Context.Request as RecommendationRequest;
+        return new ProductInput
+        {
+            UserId = request.UserId,
+            CategoryId = request.CategoryId,
+            PriceRange = request.PriceRange
+        };
+    }
+
+    protected override RecommendationResult ProcessPrediction(ProductPrediction prediction)
+    {
+        return new RecommendationResult
+        {
+            RecommendedProducts = prediction.ProductIds,
+            Confidence = prediction.Confidence,
+            Reasons = prediction.Reasons
+        };
+    }
+}
+```
+
+#### 7. Blockchain/DLT Integration
+```csharp
+public class BlockchainQueryEngine : IQueryEngine
+{
+    private readonly IWeb3 web3;
+
+    public BlockchainQueryEngine(IWeb3 web3)
+    {
+        this.web3 = web3;
+    }
+
+    public bool CanExecute(IQuery query) => query is IBlockchainQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var blockchainQuery = (IBlockchainQuery)query;
+        
+        if (blockchainQuery.IsSmartContract)
+        {
+            var contract = web3.Eth.GetContract(blockchainQuery.ABI, blockchainQuery.ContractAddress);
+            var function = contract.GetFunction(blockchainQuery.FunctionName);
+            var result = await function.CallAsync<object>(blockchainQuery.Parameters);
+            return blockchainQuery.ProcessContractResult(result);
+        }
+        else
+        {
+            var transaction = await web3.Eth.Transactions.GetTransactionByHash.SendRequestAsync(
+                blockchainQuery.TransactionHash);
+            return blockchainQuery.ProcessTransactionResult(transaction);
+        }
+    }
+}
+
+public abstract class SmartContractQuery<TResult> : BaseQuery<TResult>, IBlockchainQuery
+    where TResult : IQueryResult
+{
+    public abstract string ContractAddress { get; }
+    public abstract string ABI { get; }
+    public abstract string FunctionName { get; }
+    public abstract object[] Parameters { get; }
+    
+    public bool IsSmartContract => true;
+    public string TransactionHash => null;
+    
+    public abstract TResult ProcessContractResult(object result);
+    public virtual IQueryResult ProcessTransactionResult(object transaction) => null;
+    
+    IQueryResult IBlockchainQuery.ProcessContractResult(object result) 
+        => ProcessContractResult(result);
+}
+```
+
+### Advanced Configuration Patterns
+
+#### 1. Dynamic Schema Generation
+```csharp
+public class DynamicEntityConfiguration<T> : EntityConfiguration<T> where T : IEntity
+{
+    private readonly ISchemaGenerator schemaGenerator;
+    private readonly Type entityType;
+
+    public DynamicEntityConfiguration(ISchemaGenerator schemaGenerator)
+    {
+        this.schemaGenerator = schemaGenerator;
+        this.entityType = typeof(T);
+    }
+
+    public override IEnumerable<Mapping<T, IQueryResult>> GetSchema()
+    {
+        var schema = schemaGenerator.GenerateSchema(entityType);
+        return ConvertToMappings(schema);
+    }
+
+    private IEnumerable<Mapping<T, IQueryResult>> ConvertToMappings(SchemaDefinition schema)
+    {
+        var mappings = CreateSchema.For<T>();
+        
+        foreach (var node in schema.Nodes)
+        {
+            var queryType = Type.GetType(node.QueryTypeName);
+            var transformerType = Type.GetType(node.TransformerTypeName);
+            var paths = For.Paths(node.Paths.ToArray());
+            
+            // Use reflection to create mapping
+            var mapMethod = typeof(IMappings<T, IQueryResult>)
+                .GetMethod("Map")
+                .MakeGenericMethod(queryType, transformerType);
+                
+            mappings = (IMappings<T, IQueryResult>)mapMethod.Invoke(mappings, new object[] { paths });
+        }
+        
+        return mappings.End();
+    }
+}
+```
+
+#### 2. Conditional Query Execution
+```csharp
+public class ConditionalEntityConfiguration<T> : EntityConfiguration<T> where T : IEntity
+{
+    private readonly IConditionEvaluator conditionEvaluator;
+
+    public override IEnumerable<Mapping<T, IQueryResult>> GetSchema()
+    {
+        var schema = CreateSchema.For<T>();
+        
+        schema = schema.Map<CustomerQuery, CustomerTransformer>(For.Paths("customer"));
+        
+        // Conditional mappings based on runtime conditions
+        if (conditionEvaluator.ShouldIncludeOrders())
+        {
+            schema = schema.Map<OrdersQuery, OrdersTransformer>(For.Paths("customer/orders"));
+        }
+        
+        if (conditionEvaluator.ShouldIncludePayments())
+        {
+            schema = schema.Map<PaymentsQuery, PaymentsTransformer>(For.Paths("customer/payments"));
+        }
+        
+        return schema.End();
+    }
+}
+
+public interface IConditionEvaluator
+{
+    bool ShouldIncludeOrders();
+    bool ShouldIncludePayments();
+}
+
+public class FeatureFlagConditionEvaluator : IConditionEvaluator
+{
+    private readonly IFeatureManager featureManager;
+
+    public bool ShouldIncludeOrders() 
+        => featureManager.IsEnabledAsync("IncludeOrdersInCustomerData").Result;
+        
+    public bool ShouldIncludePayments() 
+        => featureManager.IsEnabledAsync("IncludePaymentsInCustomerData").Result;
+}
+```
+
+#### 3. Multi-Tenant Configuration
+```csharp
+public class MultiTenantEntityConfiguration<T> : EntityConfiguration<T> where T : IEntity
+{
+    private readonly ITenantResolver tenantResolver;
+
+    public override IEnumerable<Mapping<T, IQueryResult>> GetSchema()
+    {
+        var tenant = tenantResolver.GetCurrentTenant();
+        
+        return tenant.DatabaseProvider switch
+        {
+            "SqlServer" => GetSqlServerSchema(),
+            "MongoDB" => GetMongoDbSchema(),
+            "Oracle" => GetOracleSchema(),
+            _ => GetDefaultSchema()
+        };
+    }
+
+    private IEnumerable<Mapping<T, IQueryResult>> GetSqlServerSchema()
+    {
+        return CreateSchema.For<T>()
+            .Map<SqlServerCustomerQuery, CustomerTransformer>(For.Paths("customer"))
+            .End();
+    }
+
+    private IEnumerable<Mapping<T, IQueryResult>> GetMongoDbSchema()
+    {
+        return CreateSchema.For<T>()
+            .Map<MongoCustomerQuery, CustomerTransformer>(For.Paths("customer"))
+            .End();
+    }
+}
+```
+
+### Testing Extensions
+
+#### 1. Test Data Providers
+```csharp
+public class TestDataProvider<T> : IDataProvider<T> where T : IEntity, new()
+{
+    private readonly Dictionary<string, T> testData;
+
+    public TestDataProvider(Dictionary<string, T> testData)
+    {
+        this.testData = testData;
+    }
+
+    public T GetData(IEntityRequest request)
+    {
+        var key = GenerateKey(request);
+        return testData.TryGetValue(key, out var data) ? data : new T();
+    }
+
+    private string GenerateKey(IEntityRequest request)
+    {
+        // Generate key based on request properties
+        return request.GetType().Name + "_" + GetRequestId(request);
+    }
+
+    private string GetRequestId(IEntityRequest request)
+    {
+        // Extract ID from request using reflection or known patterns
+        var idProperty = request.GetType().GetProperties()
+            .FirstOrDefault(p => p.Name.EndsWith("Id"));
+        return idProperty?.GetValue(request)?.ToString() ?? "default";
+    }
+}
+
+// Usage in tests
+[Test]
+public void Should_Return_Customer_Data()
+{
+    var testData = new Dictionary<string, Customer>
+    {
+        ["CustomerRequest_123"] = new Customer
+        {
+            CustomerId = 123,
+            Name = "Test Customer",
+            Email = "test@example.com"
+        }
+    };
+
+    var testProvider = new TestDataProvider<Customer>(testData);
+    var request = new CustomerRequest { CustomerId = 123 };
+    
+    var result = testProvider.GetData(request);
+    
+    Assert.AreEqual(123, result.CustomerId);
+    Assert.AreEqual("Test Customer", result.Name);
+}
+```
+
+#### 2. Mock Query Engines
+```csharp
+public class MockQueryEngine : IQueryEngine
+{
+    private readonly Dictionary<Type, Func<IQuery, IQueryResult>> mockImplementations;
+
+    public MockQueryEngine()
+    {
+        mockImplementations = new Dictionary<Type, Func<IQuery, IQueryResult>>();
+    }
+
+    public MockQueryEngine Setup<TQuery>(Func<TQuery, IQueryResult> implementation) 
+        where TQuery : IQuery
+    {
+        mockImplementations[typeof(TQuery)] = query => implementation((TQuery)query);
+        return this;
+    }
+
+    public bool CanExecute(IQuery query) 
+        => mockImplementations.ContainsKey(query.GetType());
+
+    public Task<IQueryResult> Execute(IQuery query)
+    {
+        var implementation = mockImplementations[query.GetType()];
+        var result = implementation(query);
+        return Task.FromResult(result);
+    }
+}
+
+// Usage in tests
+[Test]
+public void Should_Execute_Customer_Query()
+{
+    var mockEngine = new MockQueryEngine()
+        .Setup<CustomerQuery>(query => new CustomerResult
+        {
+            Id = 123,
+            Name = "Mock Customer"
+        });
+
+    var queryExecutor = new QueryExecutor(new[] { mockEngine });
+    // ... rest of test
+}
+```
+
+### Cloud-Native Extensions
+
+#### 1. Azure Service Bus Integration
+```csharp
+public class ServiceBusQueryEngine : IQueryEngine
+{
+    private readonly ServiceBusClient serviceBusClient;
+
+    public ServiceBusQueryEngine(ServiceBusClient serviceBusClient)
+    {
+        this.serviceBusClient = serviceBusClient;
+    }
+
+    public bool CanExecute(IQuery query) => query is IServiceBusQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var serviceBusQuery = (IServiceBusQuery)query;
+        var sender = serviceBusClient.CreateSender(serviceBusQuery.QueueName);
+        
+        var message = new ServiceBusMessage(serviceBusQuery.GetMessageBody());
+        await sender.SendMessageAsync(message);
+        
+        // Wait for response (implement request-response pattern)
+        var response = await WaitForResponse(serviceBusQuery.CorrelationId);
+        return serviceBusQuery.ProcessResponse(response);
+    }
+
+    private async Task<ServiceBusReceivedMessage> WaitForResponse(string correlationId)
+    {
+        // Implement response waiting logic
+        throw new NotImplementedException();
+    }
+}
+```
+
+#### 2. AWS Lambda Integration
+```csharp
+public class LambdaQueryEngine : IQueryEngine
+{
+    private readonly IAmazonLambda lambdaClient;
+
+    public LambdaQueryEngine(IAmazonLambda lambdaClient)
+    {
+        this.lambdaClient = lambdaClient;
+    }
+
+    public bool CanExecute(IQuery query) => query is ILambdaQuery;
+
+    public async Task<IQueryResult> Execute(IQuery query)
+    {
+        var lambdaQuery = (ILambdaQuery)query;
+        
+        var request = new InvokeRequest
+        {
+            FunctionName = lambdaQuery.FunctionName,
+            Payload = JsonSerializer.Serialize(lambdaQuery.GetPayload())
+        };
+
+        var response = await lambdaClient.InvokeAsync(request);
+        var responsePayload = Encoding.UTF8.GetString(response.Payload.ToArray());
+        
+        return lambdaQuery.ProcessLambdaResponse(responsePayload);
+    }
+}
+
+public abstract class LambdaQuery<TResult> : BaseQuery<TResult>, ILambdaQuery
+    where TResult : IQueryResult
+{
+    public abstract string FunctionName { get; }
+    protected abstract object GetPayload();
+    protected abstract TResult ProcessLambdaResponse(string responsePayload);
+    
+    object ILambdaQuery.GetPayload() => GetPayload();
+    IQueryResult ILambdaQuery.ProcessLambdaResponse(string responsePayload) 
+        => ProcessLambdaResponse(responsePayload);
+}
+```
+
+### Performance Monitoring Extensions
+
+#### 1. Application Insights Integration
+```csharp
+public class ApplicationInsightsDataProvider<T> : IDataProvider<T> where T : IEntity
+{
+    private readonly IDataProvider<T> innerProvider;
+    private readonly TelemetryClient telemetryClient;
+
+    public T GetData(IEntityRequest request)
+    {
+        using var operation = telemetryClient.StartOperation<DependencyTelemetry>("Schemio.GetData");
+        operation.Telemetry.Type = "Schemio";
+        operation.Telemetry.Target = typeof(T).Name;
+
+        try
+        {
+            var result = innerProvider.GetData(request);
+            operation.Telemetry.Success = true;
+            
+            telemetryClient.TrackMetric($"Schemio.{typeof(T).Name}.Success", 1);
+            
+            return result;
+        }
+        catch (Exception ex)
+        {
+            operation.Telemetry.Success = false;
+            telemetryClient.TrackException(ex);
+            telemetryClient.TrackMetric($"Schemio.{typeof(T).Name}.Error", 1);
+            throw;
+        }
+    }
+}
+```
+
+#### 2. Prometheus Metrics
+```csharp
+public class PrometheusDataProvider<T> : IDataProvider<T> where T : IEntity
+{
+    private readonly IDataProvider<T> innerProvider;
+    private static readonly Counter RequestCounter = Metrics
+        .CreateCounter("schemio_requests_total", "Total requests", new[] { "entity_type", "status" });
+    private static readonly Histogram RequestDuration = Metrics
+        .CreateHistogram("schemio_request_duration_seconds", "Request duration", new[] { "entity_type" });
+
+    public T GetData(IEntityRequest request)
+    {
+        var entityType = typeof(T).Name;
+        
+        using (RequestDuration.WithLabels(entityType).NewTimer())
+        {
+            try
+            {
+                var result = innerProvider.GetData(request);
+                RequestCounter.WithLabels(entityType, "success").Inc();
+                return result;
+            }
+            catch
+            {
+                RequestCounter.WithLabels(entityType, "error").Inc();
+                throw;
+            }
+        }
+    }
+}
+```
+
+---
+
+## Conclusion
+
+Schemio provides a powerful, extensible framework for aggregating data from heterogeneous data sources. Its schema-driven approach, combined with flexible query and transformation capabilities, makes it an ideal choice for modern applications that need to combine data from multiple systems.
+
+### Key Takeaways
+
+1. **Declarative Configuration**: Define your data aggregation logic through configuration rather than imperative code
+2. **Extensible Architecture**: Easy to add support for new data sources and transformation logic
+3. **Performance Optimized**: Built-in support for parallel execution and selective loading
+4. **Type Safe**: Strong typing throughout the pipeline reduces runtime errors
+5. **Testable**: Clear separation of concerns makes unit testing straightforward
+
+### When to Use Schemio
+
+- **Microservices Architectures**: When you need to aggregate data from multiple services
+- **Legacy System Integration**: When modernizing applications that need to pull from various data sources
+- **API Gateway Patterns**: When building composite APIs that combine multiple backend services
+- **Data Migration Projects**: When moving from monolithic to distributed architectures
+- **Reporting Systems**: When building reports that require data from multiple sources
+
+### Getting Support
+
+- **Documentation**: Visit the [GitHub Wiki](https://github.com/CodeShayk/Schemio/wiki) for detailed documentation
+- **Issues**: Report bugs and feature requests on [GitHub Issues](https://github.com/CodeShayk/Schemio/issues)
+- **Discussions**: Join the community discussions for questions and best practices
+- **Samples**: Check out the example projects in the repository for real-world usage patterns
+
+The Schemio framework continues to evolve with the community's needs. Its extensible design ensures that as new data sources and patterns emerge, the framework can adapt while maintaining backward compatibility and ease of use.
