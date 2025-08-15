@@ -1472,6 +1472,12 @@ public class CategoryResult : IQueryResult
 ```
 
 #### Access Cached Results
+The cached results are available to queries and transformers via context object. 
+
+In query, the cache could be used to resolve data dependency that may not be available on the immediate parent query. For example, a grand-child query could depend on grand-parent query to resolve its context.
+
+In transformer, the cache could be used to map shared data across multiple transformers.
+
 ```csharp
 public class ProductTransformer : BaseTransformer<ProductResult, Product>
 {
