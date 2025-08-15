@@ -1,4 +1,4 @@
-# Schemio Framework - Complete Documentation
+# Schemio Framework - Complete Developer Guide
 
 ## Table of Contents
 1. [Introduction](#introduction)
