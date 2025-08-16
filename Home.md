@@ -595,6 +595,7 @@ First, install the required packages:
 Install-Package Schemio.Core
 Install-Package Schemio.SQL  # For SQL database support
 Install-Package Schemio.API  # For REST API support
+Install-Package Schemio.EntityFramework # For Entity Framework support
 ```
 
 ### 2. Define Your Entity
