@@ -729,11 +729,12 @@ public class ProductConfiguration : EntityConfiguration<Product>
 
 ```csharp
 // Using fluent interface
-services.UseSchemio()
+services.UseSchemio(config => config
     .WithEngine(c => new QueryEngine(sqlConfiguration))  // SQL support
-    .WithEngine<Schemio.API.QueryEngine>()              // API support
+    .WithEngine<Schemio.API.QueryEngine>()               // API support
+    .WithEngine<Schemio.EntityFramework.QueryEngine>()   // EF support
     .WithPathMatcher(c => new XPathMatcher())
-    .WithEntityConfiguration<Product>(c => new ProductConfiguration());
+    .WithEntityConfiguration<Product>(c => new ProductConfiguration()));
 
 // Enable logging
 services.AddLogging();
@@ -744,7 +745,9 @@ services.AddHttpClient();
 // For SQL queries  
 DbProviderFactories.RegisterFactory("System.Data.SqlClient", SqlClientFactory.Instance);
 ```
-
+// For Entity Framework queries  - with DBContext.
+services.AddDbContextFactory<DBContext>((options => options.UseSqlite(connectionString));
+```
 ### 8. Use the Data Provider
 
 ```csharp
@@ -1618,8 +1621,8 @@ public class CustomPathMatcher : ISchemaPathMatcher
 }
 
 // Register custom matcher
-services.UseSchemio()
-    .WithPathMatcher(c => new CustomPathMatcher());
+services.UseSchemio(config=> config
+    .WithPathMatcher(c => new CustomPathMatcher()));
 ```
 
 ---
