@@ -4,7 +4,7 @@
 
 **DataFuse** is a declarative .NET framework that aggregates data from SQL databases, REST APIs, MongoDB, and Entity Framework into unified, strongly-typed objects — replacing hundreds of lines of manual orchestration code with a clean, schema-driven configuration.
 
-[![.Net 10.0](https://img.shields.io/badge/.Net-10.0-blue)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
+[![.Net 9.0](https://img.shields.io/badge/.Net-9.0-blue)](https://dotnet.microsoft.com/en-us/download/dotnet/9.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/CodeShayk/DataFuse.Net/blob/master/LICENSE.md)
 [![GitHub Release](https://img.shields.io/github/v/release/CodeShayk/DataFuse.Net?logo=github&sort=semver)](https://github.com/CodeShayk/DataFuse.Net/releases/latest)
 
@@ -551,13 +551,14 @@ Request/response header management, JSON deserialization.
 
 ### Compatibility
 
-| Package | .NET Framework | .NET Standard | .NET |
-|---|---|---|---|
-| DataFuse.Integration | 4.6.2+ | 2.0, 2.1 | 9.0+ |
-| DataFuse.Adapters.SQL | 4.6.2+ | 2.1 | 9.0+ |
-| DataFuse.Adapters.EntityFramework | - | - | 9.0+ |
-| DataFuse.Adapters.MongoDB | - | - | 9.0+ |
-| DataFuse.Adapters.WebAPI | 4.6.2+ | 2.0, 2.1 | 9.0+ |
+| Package | Target Frameworks |
+|---|---|
+| DataFuse.Adapters.Abstraction | netstandard2.1, net8.0, net9.0, net10.0 |
+| DataFuse.Integration | netstandard2.1, net8.0, net9.0, net10.0 |
+| DataFuse.Adapters.SQL | netstandard2.1, net8.0, net9.0, net10.0 |
+| DataFuse.Adapters.EntityFramework | net10.0 |
+| DataFuse.Adapters.MongoDB | netstandard2.1, net8.0, net9.0, net10.0 |
+| DataFuse.Adapters.WebAPI | netstandard2.1, net8.0, net9.0, net10.0 |
 
 ---
 
