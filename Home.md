@@ -1206,7 +1206,7 @@ After migrating, you can take advantage of new features:
 - **Query Result Caching** — mark results with `[CacheResult]` for automatic caching
 - **Multi-Target Framework Support** — packages now support `netstandard2.1`, `net8.0`, `net9.0`, and `net10.0`
 
-See the [Release Notes](RELEASE_NOTES.md) for full details.
+See the [Release Notes](https://github.com/CodeShayk/DataFuse.Net/blob/master/docs/v3.0.0-Release_Notes.md) for full details.
 
 ---
 
